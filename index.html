@@ -1,0 +1,167 @@
+<div id="root"></div>
+<style>
+  * { box-sizing: border-box; font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; }
+  body { margin: 0; background: #faf7f2; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 24px 16px; }
+  h1 { font-size: 22px; margin: 0 0 4px; color: #3a2a1a; }
+  .sub { color: #7a6a5a; font-size: 14px; margin-bottom: 20px; }
+  .card { background: #fff; border: 1px solid #ece4da; border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.03); }
+  .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  .title { font-weight: 600; font-size: 16px; color: #2a1f15; }
+  .meta { font-size: 13px; color: #9a8a7a; margin-top: 2px; }
+  .badge { font-size: 13px; font-weight: 600; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+  .badge.open { background: #e6f4ea; color: #1e7a3a; }
+  .badge.full { background: #fbe7e7; color: #b3261e; }
+  .names { margin-top: 10px; font-size: 13px; color: #6a5a4a; line-height: 1.6; }
+  .names span.tag { display: inline-block; background: #f3ece2; border-radius: 6px; padding: 2px 8px; margin: 2px 4px 2px 0; }
+  .formrow { display: flex; gap: 8px; margin-top: 12px; }
+  input[type=text] { flex: 1; padding: 8px 10px; border: 1px solid #d9cfc2; border-radius: 8px; font-size: 14px; }
+  button { padding: 8px 14px; border: none; border-radius: 8px; background: #c2884b; color: #fff; font-size: 14px; cursor: pointer; font-weight: 600; }
+  button:disabled { background: #ccc; cursor: not-allowed; }
+  button.remove { background: #eee; color: #b3261e; padding: 4px 8px; font-size: 12px; margin-left: 6px; }
+  .full-msg { font-size: 13px; color: #b3261e; margin-top: 10px; font-weight: 500; }
+  .footer { font-size: 12px; color: #aa9c8e; text-align: center; margin-top: 18px; }
+  .err { color: #b3261e; font-size: 13px; margin-top: 8px; }
+</style>
+<script type="text/babel">
+const { useState, useEffect } = React;
+
+// ---- EDIT THESE TO MATCH YOUR SCHEDULE ----
+const CAP = 6; // max sign-ups per session
+const SESSIONS = [
+  { id: "s1", title: "Faculty Coffee Chat - Session 1", meta: "TBD date/time/host" },
+  { id: "s2", title: "Faculty Coffee Chat - Session 2", meta: "TBD date/time/host" },
+  { id: "s3", title: "Faculty Coffee Chat - Session 3", meta: "TBD date/time/host" },
+  { id: "s4", title: "Faculty Coffee Chat - Session 4", meta: "TBD date/time/host" },
+  { id: "s5", title: "Faculty Coffee Chat - Session 5", meta: "TBD date/time/host" },
+];
+// --------------------------------------------
+
+function App() {
+  const [signups, setSignups] = useState({}); // {sessionId: [names]}
+  const [nameInputs, setNameInputs] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
+
+  useEffect(() => { loadAll(); }, []);
+
+  async function loadAll() {
+    setLoading(true);
+    const data = {};
+    for (const s of SESSIONS) {
+      try {
+        const res = await window.storage.get(`rsvp:${s.id}`, true);
+        data[s.id] = res ? JSON.parse(res.value) : [];
+      } catch {
+        data[s.id] = [];
+      }
+    }
+    setSignups(data);
+    setLoading(false);
+  }
+
+  async function refreshOne(id) {
+    try {
+      const res = await window.storage.get(`rsvp:${id}`, true);
+      const list = res ? JSON.parse(res.value) : [];
+      setSignups(prev => ({ ...prev, [id]: list }));
+      return list;
+    } catch {
+      setSignups(prev => ({ ...prev, [id]: [] }));
+      return [];
+    }
+  }
+
+  async function handleSignup(id) {
+    const name = (nameInputs[id] || "").trim();
+    if (!name) return;
+    setErr("");
+    // re-fetch latest before writing to reduce race conditions
+    const current = await refreshOne(id);
+    if (current.length >= CAP) {
+      setErr("Sorry, that session just filled up. Try another one!");
+      return;
+    }
+    if (current.some(n => n.toLowerCase() === name.toLowerCase())) {
+      setErr("You're already signed up for this session.");
+      return;
+    }
+    const updated = [...current, name];
+    try {
+      await window.storage.set(`rsvp:${id}`, JSON.stringify(updated), true);
+      setSignups(prev => ({ ...prev, [id]: updated }));
+      setNameInputs(prev => ({ ...prev, [id]: "" }));
+    } catch {
+      setErr("Couldn't save your sign-up, please try again.");
+    }
+  }
+
+  async function handleRemove(id, name) {
+    const current = signups[id] || [];
+    const updated = current.filter(n => n !== name);
+    try {
+      await window.storage.set(`rsvp:${id}`, JSON.stringify(updated), true);
+      setSignups(prev => ({ ...prev, [id]: updated }));
+    } catch {
+      setErr("Couldn't update sign-up, please try again.");
+    }
+  }
+
+  if (loading) return <div className="wrap"><p>Loading sign-ups...</p></div>;
+
+  return (
+    <div className="wrap">
+      <h1>Coffee Chat Sign-Ups</h1>
+      <div className="sub">Pick a session below and add your name. Each session has {CAP} spots — once it's full, you'll need to choose another time.</div>
+      {SESSIONS.map(s => {
+        const list = signups[s.id] || [];
+        const full = list.length >= CAP;
+        return (
+          <div className="card" key={s.id}>
+            <div className="row">
+              <div>
+                <div className="title">{s.title}</div>
+                <div className="meta">{s.meta}</div>
+              </div>
+              <div className={`badge ${full ? "full" : "open"}`}>
+                {list.length} / {CAP} {full ? "Full" : "spots filled"}
+              </div>
+            </div>
+            {list.length > 0 && (
+              <div className="names">
+                {list.map(n => (
+                  <span className="tag" key={n}>
+                    {n}
+                    <button className="remove" onClick={() => handleRemove(s.id, n)} title="Remove (if signed up by mistake)">x</button>
+                  </span>
+                ))}
+              </div>
+            )}
+            {!full ? (
+              <div className="formrow">
+                <input
+                  type="text"
+                  placeholder="Your name"
+                  value={nameInputs[s.id] || ""}
+                  onChange={e => setNameInputs(prev => ({ ...prev, [s.id]: e.target.value }))}
+                  onKeyDown={e => { if (e.key === "Enter") handleSignup(s.id); }}
+                />
+                <button onClick={() => handleSignup(s.id)}>Sign up</button>
+              </div>
+            ) : (
+              <div className="full-msg">This session is full — please pick another session above.</div>
+            )}
+          </div>
+        );
+      })}
+      {err && <div className="err">{err}</div>}
+      <div className="footer">Sign-ups update live for everyone viewing this page.</div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
